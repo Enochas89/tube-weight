@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PDF Tools — RetubeCo Tools</title>
+<link rel="stylesheet" href="style.css">
+<script src="vendor/pdf-lib.min.js" defer></script>
+<script src="vendor/jszip.min.js" defer></script>
+<script type="module" src="app.js"></script>
+</head>
+<body>
+
+<header class="app-header">
+  <a href="../" class="back-to-hub" title="Back to RetubeCo Tools">&larr; Tools</a>
+  <img src="../truck-calculator/logo.png" alt="RetubeCo, Inc." class="app-logo">
+  <div class="app-header-text">
+    <h1>PDF Tools</h1>
+    <p class="subtitle">Combine, reorder, rotate, split, stamp, shrink, and lock PDFs &mdash; all on this device, nothing is uploaded.</p>
+  </div>
+  <div class="powered-by">
+    <span class="powered-by-label">Powered by</span>
+    <img src="../truck-calculator/erogn-logo.png" alt="Erogn Tools" class="erogn-logo">
+  </div>
+</header>
+
+<div class="layout">
+  <main class="work">
+
+    <!-- Files -->
+    <section class="panel" id="filesPanel">
+      <div class="panel-head">
+        <h2>Files <span class="count" id="fileCount"></span></h2>
+        <div class="panel-head-actions">
+          <button class="btn" id="sortFilesBtn" title="Sort files by name (pages follow)">Sort A&rarr;Z</button>
+          <button class="btn" id="collateBtn" title="Interleave two scanned files (fronts + backs)">Collate 2 files</button>
+          <button class="btn primary" id="addFilesBtn">+ Add files</button>
+        </div>
+      </div>
+      <p class="hint" id="filesHint">Drag a file by its handle to move all of its pages as a block.</p>
+      <ul class="file-list" id="fileList"></ul>
+    </section>
+
+    <!-- Pages -->
+    <section class="panel" id="pagesPanel">
+      <div class="panel-head">
+        <h2>Pages <span class="count" id="pageCount"></span></h2>
+        <div class="panel-head-actions">
+          <button class="btn icon" id="undoBtn" title="Undo (Ctrl+Z)">&#x21B6; Undo</button>
+          <button class="btn icon" id="redoBtn" title="Redo (Ctrl+Y)">&#x21B7; Redo</button>
+          <label class="zoom" title="Thumbnail size">
+            <span>Size</span>
+            <input type="range" id="zoom" min="90" max="300" step="10" value="150">
+          </label>
+        </div>
+      </div>
+
+      <div class="toolbar" id="toolbar">
+        <div class="tool-group">
+          <button class="btn" data-act="selectAll" title="Ctrl+A">Select all</button>
+          <button class="btn" data-act="selectNone" title="Esc">None</button>
+          <button class="btn" data-act="selectOdd">Odd</button>
+          <button class="btn" data-act="selectEven">Even</button>
+          <form class="select-range" id="selectRangeForm">
+            <input type="text" id="selectRange" placeholder="Select e.g. 1-3, 8" aria-label="Select pages by number">
+          </form>
+        </div>
+        <div class="tool-group">
+          <span class="sel-count" id="selCount">0 selected</span>
+          <button class="btn" data-act="rotL" data-needsel title="Rotate left (Shift+R)">&#x21BA; Left</button>
+          <button class="btn" data-act="rotR" data-needsel title="Rotate right (R)">&#x21BB; Right</button>
+          <button class="btn" data-act="dup" data-needsel title="Duplicate (Ctrl+D)">Duplicate</button>
+          <button class="btn" data-act="move" data-needsel title="Move selected pages to a position">Move to&hellip;</button>
+          <button class="btn" data-act="reverse" title="Reverse selected pages (or all pages)">Reverse</button>
+          <button class="btn" data-act="blank" title="Insert a blank page after the selection (or at the end)">+ Blank page</button>
+          <button class="btn" data-act="extract" data-needsel title="Download only the selected pages">Extract selected</button>
+          <button class="btn danger" data-act="del" data-needsel title="Delete (Del)">Delete</button>
+        </div>
+      </div>
+
+      <div class="dropzone" id="dropzone" tabindex="0" role="button">
+        <div class="dz-icon">&#x1F4C4;</div>
+        <div class="dz-title">Drop PDFs or images here, or click to choose</div>
+        <div class="dz-sub">PDF, JPG, PNG, WebP, GIF, BMP &middot; paste screenshots with Ctrl+V &middot; password-protected PDFs are OK</div>
+      </div>
+
+      <div class="page-grid" id="pageGrid"></div>
+    </section>
+  </main>
+
+  <!-- Export settings -->
+  <aside class="side">
+    <section class="panel export-panel">
+      <label class="field">
+        <span>File name</span>
+        <div class="input-suffix"><input type="text" data-s="filename" spellcheck="false"><span>.pdf</span></div>
+      </label>
+      <button class="btn primary big" id="downloadBtn">Combine &amp; download</button>
+      <button class="btn wide" id="previewBtn">Preview in a new tab</button>
+      <div class="export-summary" id="exportSummary"></div>
+      <div class="result" id="result" hidden></div>
+    </section>
+
+    <details class="panel opt" open>
+      <summary>Split output</summary>
+      <label class="field"><span>Output</span>
+        <select data-s="split.mode">
+          <option value="none">One combined PDF</option>
+          <option value="every">Split every N pages</option>
+          <option value="files">One PDF per source file</option>
+          <option value="ranges">Custom page ranges</option>
+        </select>
+      </label>
+      <label class="field" data-show="split.mode=every"><span>Pages per file</span><input type="number" min="1" data-s="split.every"></label>
+      <label class="field" data-show="split.mode=ranges"><span>Ranges (one file each)</span><input type="text" data-s="split.ranges" placeholder="1-3, 4-10, 11-"></label>
+      <label class="check" data-show="split.mode!=none"><input type="checkbox" data-s="split.restart"> Restart page numbers in each file</label>
+      <p class="hint" data-show="split.mode!=none">Multiple files download together as a .zip.</p>
+    </details>
+
+    <details class="panel opt">
+      <summary>Page size</summary>
+      <label class="field"><span>PDF pages</span>
+        <select data-s="pageSize">
+          <option value="keep">Keep original sizes</option>
+          <option value="letter">Make all Letter (8.5 &times; 11)</option>
+          <option value="legal">Make all Legal (8.5 &times; 14)</option>
+          <option value="tabloid">Make all Tabloid (11 &times; 17)</option>
+          <option value="a4">Make all A4</option>
+          <option value="a3">Make all A3</option>
+          <option value="first">Match the first page</option>
+        </select>
+      </label>
+      <div data-show="pageSize!=keep">
+        <label class="field"><span>Orientation</span>
+          <select data-s="orient">
+            <option value="auto">Follow each page</option>
+            <option value="portrait">All portrait</option>
+            <option value="landscape">All landscape</option>
+          </select>
+        </label>
+        <label class="field"><span>Margin (in)</span><input type="number" min="0" max="3" step="0.05" data-s="margin"></label>
+        <p class="hint">Pages are scaled to fit. Links inside resized pages are not kept.</p>
+      </div>
+      <label class="field" data-show="pageSize=keep"><span>Image pages</span>
+        <select data-s="imageSize">
+          <option value="letter">Fit on Letter</option>
+          <option value="a4">Fit on A4</option>
+          <option value="legal">Fit on Legal</option>
+          <option value="image">Use image size (150 DPI)</option>
+        </select>
+      </label>
+      <label class="field" data-show="pageSize=keep"><span>Image margin (in)</span><input type="number" min="0" max="3" step="0.05" data-s="imageMargin"></label>
+    </details>
+
+    <details class="panel opt">
+      <summary>Page numbers, headers &amp; footers <span class="badge" id="hfBadge">off</span></summary>
+      <label class="check"><input type="checkbox" data-s="hf.on"> Stamp text on pages</label>
+      <div class="opt-body" data-show="hf.on=true">
+        <div class="hf-grid">
+          <span class="hf-label">Header</span>
+          <input type="text" data-s="hf.tl" placeholder="Left">
+          <input type="text" data-s="hf.tc" placeholder="Center">
+          <input type="text" data-s="hf.tr" placeholder="Right">
+          <span class="hf-label">Footer</span>
+          <input type="text" data-s="hf.bl" placeholder="Left">
+          <input type="text" data-s="hf.bc" placeholder="Center">
+          <input type="text" data-s="hf.br" placeholder="Right">
+        </div>
+        <div class="presets">
+          <button class="chip" data-preset="pageOf">Page 1 of 9</button>
+          <button class="chip" data-preset="plain">1, 2, 3</button>
+          <button class="chip" data-preset="bates">Bates RTC-000001</button>
+          <button class="chip" data-preset="file">File name + page</button>
+          <button class="chip" data-preset="clear">Clear</button>
+        </div>
+        <p class="hint tokens">Codes: <code>{n}</code> page number, <code>{n:6}</code> zero-padded, <code>{total}</code>, <code>{file}</code> source file, <code>{page}</code> page in source file, <code>{date}</code></p>
+        <div class="row3">
+          <label class="field"><span>Text size</span><input type="number" min="5" max="48" data-s="hf.size"></label>
+          <label class="field"><span>From edge (in)</span><input type="number" min="0.1" max="2" step="0.05" data-s="hf.edge"></label>
+          <label class="field"><span>Start at</span><input type="number" min="0" data-s="hf.start"></label>
+        </div>
+        <div class="row3">
+          <label class="field"><span>Skip first</span><input type="number" min="0" data-s="hf.skip"></label>
+          <label class="field"><span>Color</span>
+            <select data-s="hf.color"><option value="black">Black</option><option value="gray">Gray</option><option value="red">Red</option><option value="blue">Blue</option></select>
+          </label>
+          <label class="field"><span>Font</span>
+            <select data-s="hf.font"><option value="Helvetica">Helvetica</option><option value="HelveticaBold">Helvetica Bold</option><option value="TimesRoman">Times</option><option value="Courier">Courier</option></select>
+          </label>
+        </div>
+        <label class="check"><input type="checkbox" data-s="hf.box"> White box behind text (covers what is under it)</label>
+      </div>
+    </details>
+
+    <details class="panel opt">
+      <summary>Watermark <span class="badge" id="wmBadge">off</span></summary>
+      <label class="check"><input type="checkbox" data-s="wm.on"> Add a watermark</label>
+      <div class="opt-body" data-show="wm.on=true">
+        <label class="field"><span>Text</span><input type="text" data-s="wm.text"></label>
+        <div class="presets">
+          <button class="chip" data-wm="DRAFT">DRAFT</button>
+          <button class="chip" data-wm="CONFIDENTIAL">CONFIDENTIAL</button>
+          <button class="chip" data-wm="COPY">COPY</button>
+          <button class="chip" data-wm="FOR REVIEW ONLY">FOR REVIEW ONLY</button>
+          <button class="chip" data-wm="VOID">VOID</button>
+        </div>
+        <div class="row3">
+          <label class="field"><span>Size</span><input type="number" min="8" max="300" data-s="wm.size"></label>
+          <label class="field"><span>Angle</span><input type="number" min="-90" max="90" data-s="wm.angle"></label>
+          <label class="field"><span>Opacity %</span><input type="number" min="3" max="100" data-s="wm.opacity"></label>
+        </div>
+        <div class="row3">
+          <label class="field"><span>Color</span>
+            <select data-s="wm.color"><option value="gray">Gray</option><option value="black">Black</option><option value="red">Red</option><option value="blue">Blue</option></select>
+          </label>
+          <label class="field span2"><span>Pages</span>
+            <select data-s="wm.pages"><option value="all">All pages</option><option value="first">First page only</option><option value="sel">Selected pages only</option></select>
+          </label>
+        </div>
+      </div>
+    </details>
+
+    <details class="panel opt">
+      <summary>Bookmarks &amp; forms</summary>
+      <label class="check"><input type="checkbox" data-s="bookmarks"> Add a bookmark at the start of each file</label>
+      <p class="hint">Bookmark names come from the file names (edit them in the file list).</p>
+      <label class="check"><input type="checkbox" data-s="flatten"> Flatten form fields</label>
+      <p class="hint">Bakes filled-in form values into the page so they print and stay put. Recommended when combining forms.</p>
+      <label class="check"><input type="checkbox" data-s="keepAnnots"> Keep comments &amp; markups</label>
+    </details>
+
+    <details class="panel opt">
+      <summary>Shrink file size <span class="badge" id="shrinkBadge">off</span></summary>
+      <label class="check"><input type="checkbox" data-s="shrink.on"> Shrink by re-rendering pages as images</label>
+      <div class="opt-body" data-show="shrink.on=true">
+        <label class="field"><span>Quality</span>
+          <select data-s="shrink.preset">
+            <option value="small">Smallest (96 DPI) &mdash; email</option>
+            <option value="medium">Balanced (150 DPI)</option>
+            <option value="high">Sharp (200 DPI) &mdash; print</option>
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" data-s="shrink.gray"> Convert to grayscale</label>
+        <p class="hint">Best for big scans and photos. Text will no longer be selectable or searchable.</p>
+      </div>
+    </details>
+
+    <details class="panel opt">
+      <summary>Document info</summary>
+      <label class="field"><span>Title</span><input type="text" data-s="meta.title" placeholder="Uses the file name if blank"></label>
+      <label class="field"><span>Author</span><input type="text" data-s="meta.author"></label>
+      <label class="field"><span>Subject</span><input type="text" data-s="meta.subject"></label>
+      <label class="field"><span>Keywords</span><input type="text" data-s="meta.keywords" placeholder="comma, separated"></label>
+    </details>
+
+    <details class="panel opt">
+      <summary>Password &amp; permissions <span class="badge" id="secBadge">off</span></summary>
+      <label class="field"><span>Password to open</span><input type="password" id="secUser" autocomplete="new-password" placeholder="Leave blank for none"></label>
+      <label class="field"><span>Owner password (to change permissions)</span><input type="password" id="secOwner" autocomplete="new-password" placeholder="Optional"></label>
+      <label class="check"><input type="checkbox" data-s="sec.print"> Allow printing</label>
+      <label class="check"><input type="checkbox" data-s="sec.copy"> Allow copying text</label>
+      <label class="check"><input type="checkbox" data-s="sec.modify"> Allow editing &amp; page changes</label>
+      <label class="check"><input type="checkbox" data-s="sec.annotate"> Allow comments &amp; form filling</label>
+      <p class="hint">AES-256 encryption. Permissions only apply when an owner password is set. Passwords are never saved.</p>
+    </details>
+
+    <button class="btn link" id="resetSettings">Reset all settings</button>
+  </aside>
+</div>
+
+<footer>
+  <p>RetubeCo, Inc. &mdash; PDF Tools. Files stay in this browser and are never uploaded.
+  <button class="btn link" id="shortcutsBtn">Keyboard shortcuts</button></p>
+</footer>
+
+<input type="file" id="fileInput" multiple accept=".pdf,application/pdf,image/*" hidden>
+
+<div class="drop-overlay" id="dropOverlay"><div>Drop to add files</div></div>
+
+<div class="busy" id="busy" hidden>
+  <div class="busy-box"><div class="spinner"></div><div id="busyText">Working&hellip;</div></div>
+</div>
+
+<div class="modal-back" id="modal" hidden>
+  <form class="modal" id="modalForm">
+    <h3 id="modalTitle"></h3>
+    <div id="modalBody"></div>
+    <div class="modal-actions">
+      <button type="button" class="btn" id="modalCancel">Cancel</button>
+      <button type="submit" class="btn primary" id="modalOk">OK</button>
+    </div>
+  </form>
+</div>
+
+<div class="viewer" id="viewer" hidden>
+  <div class="viewer-bar">
+    <span id="viewerTitle"></span>
+    <div class="viewer-actions">
+      <button class="btn" id="viewerRotL" title="Rotate left">&#x21BA;</button>
+      <button class="btn" id="viewerRotR" title="Rotate right">&#x21BB;</button>
+      <button class="btn" id="viewerPrev" title="Previous (&larr;)">&larr;</button>
+      <button class="btn" id="viewerNext" title="Next (&rarr;)">&rarr;</button>
+      <button class="btn" id="viewerClose" title="Close (Esc)">Close</button>
+    </div>
+  </div>
+  <div class="viewer-stage" id="viewerStage"></div>
+</div>
+
+<div class="toasts" id="toasts"></div>
+
+</body>
+</html>
