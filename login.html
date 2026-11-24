@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex">
+<title>Sign in - RetubeCo Tools</title>
+<style>
+  body { margin: 0; font-family: Arial, Helvetica, sans-serif; background: #fff; color: #000; }
+  main { max-width: 340px; margin: 12vh auto 0; padding: 0 16px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  p.note { margin: 0 0 20px; font-size: 14px; color: #333; }
+  label { display: block; font-size: 14px; margin: 14px 0 4px; }
+  input { box-sizing: border-box; width: 100%; padding: 9px 10px; font-size: 16px; border: 1px solid #000; border-radius: 0; }
+  button { margin-top: 20px; width: 100%; padding: 10px; font-size: 16px; background: #000; color: #fff; border: 1px solid #000; cursor: pointer; }
+  button:disabled { opacity: 0.6; cursor: default; }
+  #error { color: #000; font-weight: bold; font-size: 14px; min-height: 1.2em; margin-top: 14px; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>RetubeCo Tools</h1>
+  <p class="note">Sign in with your RetubeCo Explorer username and password.</p>
+  <form id="f" autocomplete="on">
+    <label for="u">Username</label>
+    <input id="u" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+    <label for="p">Password</label>
+    <input id="p" name="password" type="password" autocomplete="current-password" required>
+    <div id="codeBox" class="hidden">
+      <label for="c">6-digit code from your authenticator app</label>
+      <input id="c" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6">
+    </div>
+    <button id="go" type="submit">Sign in</button>
+    <div id="error" role="alert"></div>
+  </form>
+</main>
+<script>
+(function () {
+  var f = document.getElementById('f');
+  var err = document.getElementById('error');
+  var go = document.getElementById('go');
+  var codeBox = document.getElementById('codeBox');
+  function target() {
+    var n = new URLSearchParams(location.search).get('next') || '/';
+    return (n.charAt(0) === '/' && n.charAt(1) !== '/' && n.charAt(1) !== '\\') ? n : '/';
+  }
+  f.addEventListener('submit', function (e) {
+    e.preventDefault();
+    err.textContent = '';
+    go.disabled = true;
+    fetch('/api/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({
+        username: document.getElementById('u').value.trim(),
+        password: document.getElementById('p').value,
+        code: document.getElementById('c').value.trim()
+      })
+    }).then(function (r) { return r.json().catch(function () { return {}; }); }).then(function (b) {
+      go.disabled = false;
+      if (b.ok) { location.replace(target()); return; }
+      if (b.requires2fa) {
+        codeBox.classList.remove('hidden');
+        document.getElementById('c').focus();
+        err.textContent = 'Enter the code from your authenticator app.';
+        return;
+      }
+      err.textContent = b.error || 'Sign-in failed.';
+    }).catch(function () {
+      go.disabled = false;
+      err.textContent = 'Could not reach the site. Check your connection and try again.';
+    });
+  });
+  document.getElementById('u').focus();
+})();
+</script>
+</body>
+</html>

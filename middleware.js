@@ -1,0 +1,87 @@
+// Login lock for the whole site. Every page and API call needs a signed-in
+// RetubeCo account: the same usernames and passwords as RetubeCo Explorer
+// (api/login.js checks them against Explorer on flexserver and sets a signed
+// cookie). Server-to-server callers (Explorer itself and the assistant
+// scripts on flexserver) send the X-RetubeCo-Key header instead.
+//
+// Left open on purpose:
+//   /login.html, /api/login, /api/logout  - the sign-in itself
+//   /downloads/*                          - installers, and latest.yml that the
+//                                           Vector app checks for auto-updates
+
+const COOKIE = 'et_session';
+const OPEN_PATHS = new Set(['/login.html', '/api/login', '/api/logout', '/favicon.ico']);
+const OPEN_PREFIXES = ['/downloads/'];
+
+const enc = new TextEncoder();
+
+function b64urlToBytes(s) {
+  const b64 = s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4);
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function sameText(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || !a || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+function readCookie(header, name) {
+  for (const part of (header || '').split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim();
+  }
+  return '';
+}
+
+async function validSession(value, editPassword, assistantKey) {
+  const dot = value.indexOf('.');
+  if (dot < 1) return false;
+  const payload = value.slice(0, dot);
+  const sig = value.slice(dot + 1);
+  try {
+    const raw = await crypto.subtle.digest('SHA-256', enc.encode(`ergontools-session-v1|${editPassword}|${assistantKey}`));
+    const key = await crypto.subtle.importKey('raw', raw, { name: 'HMAC', hash: 'SHA-256' }, false, ['verify']);
+    if (!(await crypto.subtle.verify('HMAC', key, b64urlToBytes(sig), enc.encode(payload)))) return false;
+    const data = JSON.parse(new TextDecoder().decode(b64urlToBytes(payload)));
+    return typeof data.exp === 'number' && data.exp > Date.now() && !!data.u;
+  } catch {
+    return false;
+  }
+}
+
+const pass = () => new Response(null, { headers: { 'x-middleware-next': '1' } });
+
+export default async function middleware(request) {
+  const url = new URL(request.url);
+  const path = url.pathname;
+  if (OPEN_PATHS.has(path) || OPEN_PREFIXES.some((p) => path.startsWith(p))) return pass();
+
+  const editPassword = process.env.EDIT_PASSWORD;
+  const assistantKey = process.env.ASSISTANT_KEY;
+  if (!editPassword || !assistantKey) {
+    return new Response('Sign-in is not set up on this site (EDIT_PASSWORD / ASSISTANT_KEY missing).', { status: 500 });
+  }
+
+  const key = request.headers.get('x-retubeco-key');
+  if (key && (sameText(key, assistantKey) || sameText(key, editPassword))) return pass();
+
+  const cookie = readCookie(request.headers.get('cookie'), COOKIE);
+  if (cookie && (await validSession(cookie, editPassword, assistantKey))) return pass();
+
+  if (path.startsWith('/api/')) {
+    return new Response(JSON.stringify({ error: 'Not signed in.', login: '/login.html' }), {
+      status: 401,
+      headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+    });
+  }
+  const next = path + url.search;
+  return new Response(null, {
+    status: 302,
+    headers: { location: `/login.html?next=${encodeURIComponent(next)}`, 'cache-control': 'no-store' },
+  });
+}
