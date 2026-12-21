@@ -2,7 +2,8 @@
 // RetubeCo account: the same usernames and passwords as RetubeCo Explorer
 // (api/login.js checks them against Explorer on flexserver and sets a signed
 // cookie). Server-to-server callers (Explorer itself and the assistant
-// scripts on flexserver) send the X-RetubeCo-Key header instead.
+// scripts on flexserver) send the X-RetubeCo-Key header instead. The Claude Pi
+// sends X-RetubeCo-Hours-Key, which only opens the read-only GET /api/hours.
 //
 // Left open on purpose:
 //   /login.html, /api/login, /api/logout  - the sign-in itself
@@ -69,6 +70,10 @@ export default async function middleware(request) {
 
   const key = request.headers.get('x-retubeco-key');
   if (key && (sameText(key, assistantKey) || sameText(key, editPassword))) return pass();
+
+  // Read-only man-hours for the Claude Pi clock screen: HOURS_KEY opens GET /api/hours and nothing else.
+  const hoursKey = request.headers.get('x-retubeco-hours-key');
+  if (hoursKey && path === '/api/hours' && request.method === 'GET' && sameText(hoursKey, process.env.HOURS_KEY)) return pass();
 
   const cookie = readCookie(request.headers.get('cookie'), COOKIE);
   if (cookie && (await validSession(cookie, editPassword, assistantKey))) return pass();
