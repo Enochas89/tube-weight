@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex">
+<title>Man Hours - RetubeCo</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: Arial, Helvetica, sans-serif; background: #f4f5f7; color: #15171a; }
+  header { background: #111; color: #fff; border-bottom: 3px solid #f4b400; padding: 14px 16px; display: flex; justify-content: space-between; align-items: center; }
+  h1 { font-size: 20px; margin: 0; }
+  header a { color: #fff; font-size: 14px; padding: 8px 0; }
+  main { max-width: 860px; margin: 0 auto; padding: 16px; }
+  #note { font-size: 14px; color: #50565f; margin: 0 0 14px; }
+  .job { background: #fff; border: 1px solid #d9dce1; border-radius: 8px; padding: 14px 16px; margin-bottom: 12px; }
+  .job h2 { font-size: 17px; margin: 0 0 2px; overflow-wrap: anywhere; }
+  .sub { font-size: 14px; color: #50565f; }
+  .bar { height: 10px; background: #e4e6ea; border-radius: 5px; overflow: hidden; margin: 12px 0 10px; }
+  .bar div { height: 100%; background: #1c7a46; }
+  .warn .bar div { background: #d98200; }
+  .over .bar div { background: #c0273d; }
+  dl { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 12px 0 0; }
+  dt { font-size: 12px; color: #50565f; }
+  dd { margin: 2px 0 0; font-size: 17px; font-weight: bold; font-variant-numeric: tabular-nums; }
+  .over .left { color: #c0273d; }
+</style>
+</head>
+<body>
+<header><h1>Man Hours</h1><a href="/api/logout">Sign out</a></header>
+<main><p id="note" role="status">Loading…</p><div id="jobs"></div></main>
+<script>
+(function () {
+  var note = document.getElementById('note'), list = document.getElementById('jobs');
+  function el(tag, text, cls) { var e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; }
+  function hrs(n) { return Number(n).toLocaleString(undefined, { maximumFractionDigits: 1 }); }
+  function day(s) { return new Date(s + 'T00:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }); }
+  function card(j) {
+    var pct = j.budget ? j.spent / j.budget : null;
+    var c = el('section', null, 'job' + (pct > 1 ? ' over' : pct >= 0.9 ? ' warn' : ''));
+    c.appendChild(el('h2', (j.job ? j.job + ' · ' : '') + j.title));
+    c.appendChild(el('div', [j.client, j.through ? 'hours through ' + day(j.through) : 'no hours logged yet'].filter(Boolean).join(' · '), 'sub'));
+    if (pct !== null) {
+      var bar = el('div', null, 'bar'), fill = el('div');
+      fill.style.width = Math.min(100, pct * 100) + '%';
+      bar.appendChild(fill); c.appendChild(bar);
+    }
+    var dl = el('dl'), left = j.budget - j.spent;
+    [['Budget', j.budget ? hrs(j.budget) : 'Not set'], ['Spent', hrs(j.spent) + (pct !== null ? ' (' + Math.round(pct * 100) + '%)' : '')],
+     ['Overtime', hrs(j.ot + j.dt)], [j.budget && left < 0 ? 'Over by' : 'Remaining', j.budget ? hrs(Math.abs(left)) : '—', 'left']].forEach(function (x) {
+      var d = el('div'); d.appendChild(el('dt', x[0])); d.appendChild(el('dd', x[1], x[2])); dl.appendChild(d);
+    });
+    c.appendChild(dl);
+    return c;
+  }
+  function load() {
+    fetch('/api/hours', { credentials: 'same-origin' }).then(function (r) {
+      if (r.status === 401) { location.href = '/login.html?next=/hours.html'; throw new Error('signed out'); }
+      if (!r.ok) throw new Error('failed');
+      return r.json();
+    }).then(function (b) {
+      list.replaceChildren.apply(list, b.jobs.map(card));
+      note.textContent = b.jobs.length ? 'Open jobs with a budget or logged hours. Checked ' + new Date(b.updated).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '.' : 'No open jobs have a budget or logged hours yet.';
+    }).catch(function () { note.textContent = "Couldn't load the hours. Trying again in 5 minutes."; });
+  }
+  load(); setInterval(load, 300000);
+})();
+</script>
+</body>
+</html>

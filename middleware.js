@@ -5,6 +5,10 @@
 // scripts on flexserver) send the X-RetubeCo-Key header instead. The Claude Pi
 // sends X-RetubeCo-Hours-Key, which only opens the read-only GET /api/hours.
 //
+// Hours-only logins (HOURS_LOGINS env var, see api/login.js) get a session with
+// scope "hours": it opens /hours.html and GET /api/hours and nothing else, and
+// stops working as soon as the name is removed from HOURS_LOGINS.
+//
 // Left open on purpose:
 //   /login.html, /api/login, /api/logout  - the sign-in itself
 //   /downloads/*                          - installers, and latest.yml that the
@@ -13,6 +17,8 @@
 const COOKIE = 'et_session';
 const OPEN_PATHS = new Set(['/login.html', '/api/login', '/api/logout', '/favicon.ico']);
 const OPEN_PREFIXES = ['/downloads/'];
+
+const HOURS_PAGE = '/hours.html';
 
 const enc = new TextEncoder();
 
@@ -39,19 +45,27 @@ function readCookie(header, name) {
   return '';
 }
 
-async function validSession(value, editPassword, assistantKey) {
+function hoursLoginExists(name) {
+  return (process.env.HOURS_LOGINS || '').split(',').some((pair) => {
+    const i = pair.indexOf(':');
+    return i > 0 && pair.slice(0, i).trim().toLowerCase() === name;
+  });
+}
+
+// Returns the session's data, or null if it is missing, forged or expired.
+async function readSession(value, editPassword, assistantKey) {
   const dot = value.indexOf('.');
-  if (dot < 1) return false;
+  if (dot < 1) return null;
   const payload = value.slice(0, dot);
   const sig = value.slice(dot + 1);
   try {
     const raw = await crypto.subtle.digest('SHA-256', enc.encode(`ergontools-session-v1|${editPassword}|${assistantKey}`));
     const key = await crypto.subtle.importKey('raw', raw, { name: 'HMAC', hash: 'SHA-256' }, false, ['verify']);
-    if (!(await crypto.subtle.verify('HMAC', key, b64urlToBytes(sig), enc.encode(payload)))) return false;
+    if (!(await crypto.subtle.verify('HMAC', key, b64urlToBytes(sig), enc.encode(payload)))) return null;
     const data = JSON.parse(new TextDecoder().decode(b64urlToBytes(payload)));
-    return typeof data.exp === 'number' && data.exp > Date.now() && !!data.u;
+    return typeof data.exp === 'number' && data.exp > Date.now() && data.u ? data : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -76,7 +90,18 @@ export default async function middleware(request) {
   if (hoursKey && path === '/api/hours' && request.method === 'GET' && sameText(hoursKey, process.env.HOURS_KEY)) return pass();
 
   const cookie = readCookie(request.headers.get('cookie'), COOKIE);
-  if (cookie && (await validSession(cookie, editPassword, assistantKey))) return pass();
+  const session = cookie ? await readSession(cookie, editPassword, assistantKey) : null;
+  if (session && !session.scope) return pass();
+  if (session && session.scope === 'hours' && hoursLoginExists(session.u)) {
+    if (request.method === 'GET' && (path === HOURS_PAGE || path === '/api/hours')) return pass();
+    if (path.startsWith('/api/')) {
+      return new Response(JSON.stringify({ error: 'This login can only view man-hours.' }), {
+        status: 403,
+        headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+      });
+    }
+    return new Response(null, { status: 302, headers: { location: HOURS_PAGE, 'cache-control': 'no-store' } });
+  }
 
   if (path.startsWith('/api/')) {
     return new Response(JSON.stringify({ error: 'Not signed in.', login: '/login.html' }), {
