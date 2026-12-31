@@ -24,21 +24,36 @@
   dt { font-size: 12px; color: #50565f; }
   dd { margin: 2px 0 0; font-size: 17px; font-weight: bold; font-variant-numeric: tabular-nums; }
   .over .left { color: #c0273d; }
+  .job h2 a { color: inherit; text-decoration: none; }
+  .job h2 a::after { content: ""; position: absolute; inset: 0; }
+  .job { position: relative; }
+  .link .more { font-size: 14px; color: #0b57a4; margin-top: 12px; }
+  .link:hover, .link:focus-within { border-color: #0b57a4; }
+  .back { display: inline-block; padding: 8px 0 14px; color: #0b57a4; }
+  h3 { font-size: 16px; margin: 22px 0 8px; }
+  .period { font-size: 14px; font-weight: bold; margin: 16px 0 6px; }
+  table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid #d9dce1; font-size: 15px; }
+  th, td { text-align: right; padding: 9px 8px; border-bottom: 1px solid #e4e6ea; font-variant-numeric: tabular-nums; }
+  th { font-size: 12px; color: #50565f; }
+  th:first-child, td:first-child { text-align: left; overflow-wrap: anywhere; }
+  .hide { display: none; }
 </style>
 </head>
 <body>
 <header><h1>Man Hours</h1><a href="/api/logout">Sign out</a></header>
-<main><p id="note" role="status">Loading…</p><div id="jobs"></div></main>
+<main><p id="note" role="status">Loading…</p><div id="jobs"></div><div id="detail" class="hide"></div></main>
 <script>
 (function () {
-  var note = document.getElementById('note'), list = document.getElementById('jobs');
+  var note = document.getElementById('note'), list = document.getElementById('jobs'), detail = document.getElementById('detail'), jobs = [], loaded = false, shown = '';
   function el(tag, text, cls) { var e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; }
   function hrs(n) { return Number(n).toLocaleString(undefined, { maximumFractionDigits: 1 }); }
   function day(s) { return new Date(s + 'T00:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }); }
-  function card(j) {
+  function card(j, open) {
     var pct = j.budget ? j.spent / j.budget : null;
-    var c = el('section', null, 'job' + (pct > 1 ? ' over' : pct >= 0.9 ? ' warn' : ''));
-    c.appendChild(el('h2', (j.job ? j.job + ' · ' : '') + j.title));
+    var c = el('section', null, 'job' + (open ? '' : ' link') + (pct > 1 ? ' over' : pct >= 0.9 ? ' warn' : ''));
+    var name = (j.job ? j.job + ' · ' : '') + j.title, h = el('h2', open ? name : null);
+    if (!open) { var a = el('a', name); a.href = '#' + encodeURIComponent(j.id); h.appendChild(a); }
+    c.appendChild(h);
     c.appendChild(el('div', [j.client, j.through ? 'hours through ' + day(j.through) : 'no hours logged yet'].filter(Boolean).join(' · '), 'sub'));
     if (pct !== null) {
       var bar = el('div', null, 'bar'), fill = el('div');
@@ -51,18 +66,70 @@
       var d = el('div'); d.appendChild(el('dt', x[0])); d.appendChild(el('dd', x[1], x[2])); dl.appendChild(d);
     });
     c.appendChild(dl);
+    if (!open) c.appendChild(el('div', 'See who spent the hours ›', 'more'));
     return c;
   }
-  function load() {
-    fetch('/api/hours', { credentials: 'same-origin' }).then(function (r) {
+  function table(rows) {
+    var t = el('table'), hr = el('tr'), th = el('thead'), tb = el('tbody');
+    ['Employee', 'Regular', 'OT', 'Total'].forEach(function (x) { var c = el('th', x); c.scope = 'col'; hr.appendChild(c); });
+    th.appendChild(hr); t.appendChild(th);
+    rows.forEach(function (r) {
+      var tr = el('tr'), n = el('td', r.employee || 'No name');
+      if (r.note) n.appendChild(el('div', r.note, 'sub'));
+      tr.appendChild(n);
+      [r.reg, r.ot + r.dt, r.reg + r.ot + r.dt].forEach(function (v) { tr.appendChild(el('td', hrs(v))); });
+      tb.appendChild(tr);
+    });
+    t.appendChild(tb);
+    return t;
+  }
+  function group(entries, key) {
+    var m = new Map();
+    entries.forEach(function (e) { var k = key(e); if (!m.has(k)) m.set(k, []); m.get(k).push(e); });
+    return m;
+  }
+  function get(url) {
+    return fetch(url, { credentials: 'same-origin' }).then(function (r) {
       if (r.status === 401) { location.href = '/login.html?next=/hours.html'; throw new Error('signed out'); }
       if (!r.ok) throw new Error('failed');
       return r.json();
-    }).then(function (b) {
-      list.replaceChildren.apply(list, b.jobs.map(card));
+    });
+  }
+  function route() {
+    var id = decodeURIComponent(location.hash.slice(1));
+    var j = jobs.find(function (x) { return String(x.id) === id; });
+    list.classList.toggle('hide', !!j); note.classList.toggle('hide', !!j); detail.classList.toggle('hide', !j);
+    if (!j) { shown = ''; return; }
+    var back = el('a', '‹ All jobs', 'back'), status = el('p', 'Loading details…', 'sub');
+    back.href = '#'; status.setAttribute('role', 'status');
+    if (shown !== id) { detail.replaceChildren(back, card(j, true), status); scrollTo(0, 0); }
+    shown = id;
+    get('/api/hours-detail?id=' + encodeURIComponent(id)).then(function (b) {
+      if (shown !== id) return;
+      var out = [back, card(j, true)];
+      if (!b.entries.length) out.push(el('p', 'No hours logged on this job yet.', 'sub'));
+      else {
+        var people = Array.from(group(b.entries, function (e) { return e.employee; }), function (g) {
+          return g[1].reduce(function (a, e) { a.reg += e.reg; a.ot += e.ot; a.dt += e.dt; return a; }, { employee: g[0], reg: 0, ot: 0, dt: 0 });
+        }).sort(function (a, b) { return (b.reg + b.ot + b.dt) - (a.reg + a.ot + a.dt); });
+        out.push(el('h3', 'Total by employee'), table(people), el('h3', 'By period'));
+        group(b.entries, function (e) { return e.from + '|' + e.to; }).forEach(function (rows) {
+          var f = rows[0].from, t = rows[0].to;
+          out.push(el('div', !f ? 'No date' : f === t ? day(f) : day(f) + ' – ' + day(t), 'period'), table(rows));
+        });
+      }
+      detail.replaceChildren.apply(detail, out);
+    }).catch(function () { if (shown === id) status.textContent = "Couldn't load the details. Go back and try again."; });
+  }
+  function load() {
+    get('/api/hours').then(function (b) {
+      jobs = b.jobs; loaded = true;
+      list.replaceChildren.apply(list, b.jobs.map(function (j) { return card(j); }));
       note.textContent = b.jobs.length ? 'Open jobs with a budget or logged hours. Checked ' + new Date(b.updated).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '.' : 'No open jobs have a budget or logged hours yet.';
+      route();
     }).catch(function () { note.textContent = "Couldn't load the hours. Trying again in 5 minutes."; });
   }
+  addEventListener('hashchange', function () { if (loaded) route(); });
   load(); setInterval(load, 300000);
 })();
 </script>

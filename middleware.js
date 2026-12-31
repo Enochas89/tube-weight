@@ -6,8 +6,8 @@
 // sends X-RetubeCo-Hours-Key, which only opens the read-only GET /api/hours.
 //
 // Hours-only logins (HOURS_LOGINS env var, see api/login.js) get a session with
-// scope "hours": it opens /hours.html and GET /api/hours and nothing else, and
-// stops working as soon as the name is removed from HOURS_LOGINS.
+// scope "hours": it opens /hours.html, GET /api/hours and GET /api/hours-detail
+// and nothing else, and stops working as soon as the name is removed from HOURS_LOGINS.
 //
 // Left open on purpose:
 //   /login.html, /api/login, /api/logout  - the sign-in itself
@@ -19,6 +19,7 @@ const OPEN_PATHS = new Set(['/login.html', '/api/login', '/api/logout', '/favico
 const OPEN_PREFIXES = ['/downloads/'];
 
 const HOURS_PAGE = '/hours.html';
+const HOURS_PATHS = new Set([HOURS_PAGE, '/api/hours', '/api/hours-detail']);
 
 const enc = new TextEncoder();
 
@@ -93,7 +94,7 @@ export default async function middleware(request) {
   const session = cookie ? await readSession(cookie, editPassword, assistantKey) : null;
   if (session && !session.scope) return pass();
   if (session && session.scope === 'hours' && hoursLoginExists(session.u)) {
-    if (request.method === 'GET' && (path === HOURS_PAGE || path === '/api/hours')) return pass();
+    if (request.method === 'GET' && HOURS_PATHS.has(path)) return pass();
     if (path.startsWith('/api/')) {
       return new Response(JSON.stringify({ error: 'This login can only view man-hours.' }), {
         status: 403,

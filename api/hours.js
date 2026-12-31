@@ -62,3 +62,6 @@ module.exports = async function handler(req, res) {
     res.status(500).json({ error: "Failed to load hours: " + err.message });
   }
 };
+
+// Shared with api/hours-detail.js.
+Object.assign(module.exports, { readData, jobNumberOf, projectTitle });
